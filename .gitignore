@@ -1,0 +1,14 @@
+# Secrets & certs — never commit
+auth/nginx.htpasswd
+auth/registry-password.txt
+auth/domain.crt
+auth/domain.key
+auth/ca.key
+auth/ca.crt
+auth/ca.srl
+
+# Registry blob storage
+data/
+
+# Production secrets
+.env

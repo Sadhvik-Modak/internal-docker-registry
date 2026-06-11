@@ -1,0 +1,93 @@
+# Production registry stack: nginx (TLS + basic-auth) -> joxit UI -> distribution registry.
+# Images are pinned by digest to the exact versions tested. Update deliberately.
+#   nginx:alpine                  -> nginx 1.x alpine
+#   joxit/docker-registry-ui:main -> 2.7.0
+#   registry:3                    -> distribution 3.x
+# Secrets come from .env (REGISTRY_HTTP_SECRET). See PRODUCTION.md.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  nginx:
+    image: nginx@sha256:8b1e78743a03dbb2c95171cc58639fef29abc8816598e27fb910ed2e621e589a
+    restart: unless-stopped
+    ports:
+      - "5043:443"
+    depends_on:
+      ui:
+        condition: service_healthy
+      registry:
+        condition: service_healthy
+    volumes:
+      - ./auth:/etc/nginx/conf.d:ro
+      - ./auth/nginx.conf:/etc/nginx/nginx.conf:ro
+    healthcheck:
+      # internal :80 server exposes /healthz (no auth); see auth/nginx.conf
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  ui:
+    image: joxit/docker-registry-ui@sha256:899525a4ad3a6fcfc9548a4c3c970206b1cd13cb9a1cfdf575e93bb1af4895c7
+    restart: unless-stopped
+    depends_on:
+      registry:
+        condition: service_healthy
+    environment:
+      REGISTRY_TITLE: "Yeedu Docker Registry"
+      SINGLE_REGISTRY: "true"
+      # Empty => UI queries /v2/ on the same origin you browse, behind our auth.
+      REGISTRY_URL: ""
+      NGINX_PROXY_PASS_URL: "http://registry:5000"
+      DELETE_IMAGES: "true"
+      SHOW_CONTENT_DIGEST: "true"
+      SHOW_CATALOG_NB_TAGS: "true"
+      CATALOG_MIN_BRANCHES: "1"
+      CATALOG_MAX_BRANCHES: "1"
+      TAGLIST_PAGE_SIZE: "100"
+      CATALOG_ELEMENTS_LIMIT: "1000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:80/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  registry:
+    image: registry@sha256:85347ed2ecde64161c7a4788a4d7d3dcc9d6f86f7be95834022e3c6a423a945a
+    restart: unless-stopped
+    environment:
+      REGISTRY_STORAGE_DELETE_ENABLED: "true"
+      # Stable shared secret (from .env) — required for consistent upload state.
+      REGISTRY_HTTP_SECRET: "${REGISTRY_HTTP_SECRET:?set REGISTRY_HTTP_SECRET in .env}"
+      REGISTRY_STORAGE_FILESYSTEM_ROOTDIRECTORY: "/var/lib/registry"
+    volumes:
+      # For production, bind ./data to a dedicated, monitored, backed-up disk (see PRODUCTION.md).
+      - ./data:/var/lib/registry
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:5000/v2/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          memory: 1G
